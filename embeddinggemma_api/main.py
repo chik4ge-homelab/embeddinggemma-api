@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from . import metrics
 from .config import Settings
 
 if TYPE_CHECKING:
@@ -54,6 +55,7 @@ def create_app(service: EmbeddingService | None = None) -> FastAPI:
         yield
 
     application = FastAPI(title="EmbeddingGemma API", lifespan=lifespan)
+    metrics.install_fastapi_metrics(application)
 
     @application.get("/")
     async def root() -> dict[str, str]:
@@ -113,6 +115,8 @@ def create_app(service: EmbeddingService | None = None) -> FastAPI:
                 "usage": {"prompt_tokens": 0, "total_tokens": 0},
             }
             modality = "mixed" if len({item.kind for item in items}) > 1 else items[0].kind
+            request.state.modality = modality
+            metrics.record_work(modality, len(items), queue_wait_ms, inference_ms)
             _log(
                 "request_complete",
                 request_id=request_id,

@@ -96,3 +96,19 @@ async def test_remote_image_urls_are_rejected(client):
         },
     )
     assert response.status_code == 400
+
+
+@pytest.mark.anyio
+async def test_metrics_exclude_health_and_count_requests(client):
+    from embeddinggemma_api.metrics import REGISTRY
+
+    labels = {"status": "200", "modality": "text"}
+    before = REGISTRY.get_sample_value("embeddinggemma_requests_total", labels) or 0
+    await client.get("/health/ready")
+    await client.post("/v1/embeddings", json={"model": "embeddinggemma-2", "input": "hello"})
+    await client.post("/v1/embeddings", json={"model": "wrong", "input": "hello"})
+    response = await client.get("/metrics")
+    assert response.status_code == 200
+    assert 'embeddinggemma_requests_total{modality="text",status="200"}' in response.text
+    assert REGISTRY.get_sample_value("embeddinggemma_requests_total", labels) == before + 1
+    assert REGISTRY.get_sample_value("embeddinggemma_requests_in_progress") == 0

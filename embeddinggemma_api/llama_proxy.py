@@ -16,6 +16,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from . import metrics
 from .config import Settings
 
 LOGGER = logging.getLogger("embeddinggemma_api")
@@ -195,6 +196,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await client.aclose()
 
     application = FastAPI(title="EmbeddingGemma API", lifespan=lifespan)
+    metrics.install_fastapi_metrics(application)
 
     @application.get("/")
     async def root() -> dict[str, str]:
@@ -300,6 +302,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         has_text = any(isinstance(item, str) for item in items)
         has_image = any(isinstance(item, dict) for item in items)
+        modality = "mixed" if has_text and has_image else "image" if has_image else "text"
+        request.state.modality = modality
+        metrics.record_work(
+            modality, len(items), (inference_started - queued_at) * 1000,
+            (time.monotonic() - inference_started) * 1000,
+        )
         _log(
             "request_complete",
             request_id=request_id,

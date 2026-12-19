@@ -9,6 +9,8 @@ on:
       - .github/workflows/publish-openvino.yml
       - Dockerfile.openvino
       - embeddinggemma_api/openvino_server.py
+      - embeddinggemma_api/metrics.py
+      - embeddinggemma_api/__init__.py
 
 concurrency:
   group: embeddinggemma-openvino-publish

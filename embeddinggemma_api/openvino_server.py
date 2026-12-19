@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import openvino as ov
 from PIL import Image, UnidentifiedImageError
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from tokenizers import Tokenizer
+
+from embeddinggemma_api import metrics
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "embeddinggemma-2")
 MODEL_ROOT = Path(os.environ.get("MODEL_ROOT", "/models/openvino"))
@@ -43,6 +45,8 @@ class RequestItem:
 
 class EmbeddingRuntime:
     def __init__(self) -> None:
+        import openvino as ov
+
         self.ready = False
         self.device = "GPU"
         self.request_semaphore = threading.Semaphore(MAX_CONCURRENCY)
@@ -251,6 +255,13 @@ class EmbeddingHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path in {"/", "/health/live"}:
             self._respond(200, {"status": "ok"})
+        elif self.path == "/metrics":
+            body = generate_latest(metrics.REGISTRY)
+            self.send_response(200)
+            self.send_header("Content-Type", CONTENT_TYPE_LATEST)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif self.path == "/health/ready":
             status = 200 if self.runtime.ready else 503
             self._respond(
@@ -285,6 +296,9 @@ class EmbeddingHandler(BaseHTTPRequestHandler):
             return
         request_id = self.headers.get("x-request-id", "") or "unknown"
         started = time.monotonic()
+        status = 500
+        modality = "unknown"
+        metrics.IN_PROGRESS.inc()
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > MAX_IMAGE_BYTES * 2:
@@ -301,6 +315,8 @@ class EmbeddingHandler(BaseHTTPRequestHandler):
             queue_wait_ms = round((inference_started - queued_at) * 1000, 2)
             inference_ms = round((time.monotonic() - inference_started) * 1000, 2)
             modality = "mixed" if len({item.kind for item in items}) > 1 else items[0].kind
+            metrics.record_work(modality, len(items), queue_wait_ms, inference_ms)
+            status = 200
             self._respond(
                 200,
                 {
@@ -327,6 +343,7 @@ class EmbeddingHandler(BaseHTTPRequestHandler):
                 http_status=200,
             )
         except ValueError as error:
+            status = 400
             _log(
                 "request_error",
                 request_id=request_id,
@@ -342,6 +359,7 @@ class EmbeddingHandler(BaseHTTPRequestHandler):
                 },
             )
         except Exception as error:  # noqa: BLE001
+            status = 500
             _log(
                 "request_error",
                 request_id=request_id,
@@ -356,6 +374,9 @@ class EmbeddingHandler(BaseHTTPRequestHandler):
                     "request_id": request_id,
                 },
             )
+        finally:
+            metrics.record_request(status, modality, time.monotonic() - started)
+            metrics.IN_PROGRESS.dec()
 
     def log_message(self, _format: str, *_args: Any) -> None:
         return
