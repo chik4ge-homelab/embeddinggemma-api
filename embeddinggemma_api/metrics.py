@@ -36,6 +36,17 @@ BATCH = Histogram(
     buckets=(1, 2, 4, 8, 16, 32, 64, 128), registry=REGISTRY,
 )
 
+# Export zero-valued series before the first request, including on low-traffic instances.
+for modality in ("text", "image", "mixed"):
+    REQUESTS.labels(status="200", modality=modality)
+    DURATION.labels(modality=modality)
+    QUEUE.labels(modality=modality)
+    INFERENCE.labels(modality=modality)
+    BATCH.labels(modality=modality)
+DURATION.labels(modality="unknown")
+for status in ("400", "500", "502", "503"):
+    REQUESTS.labels(status=status, modality="unknown")
+
 
 def record_request(status: int, modality: str, elapsed: float) -> None:
     REQUESTS.labels(status=str(status), modality=modality).inc()
